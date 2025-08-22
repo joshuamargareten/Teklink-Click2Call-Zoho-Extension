@@ -1,0 +1,114 @@
+{
+  "locale": ["en"],
+  "service": "DESK",
+  "storage": true,
+
+  "modules": {
+    "widgets": [
+      {
+        "location": "desk.extension.telephony",
+        "url": "/app/pbx_telephony.html",
+        "name": "Quick Call",
+        "logo": "/app/img/logo.png",
+        "icon": "/app/img/logo.png"
+      }
+    ]
+  },
+
+  "zohoAuthorisation": {
+    "type": "connectors",
+    "connectionLinkName": "zohodesk2",
+    "connectionName": "Zoho Desk",
+    "serviceName": "zlabs_integration",
+    "userAccess": false,
+    "isUserDefinedService": false,
+    "sharedBy": "821961013",
+    "scope": [
+      "Desk.extensions.ALL",
+      "Desk.tickets.ALL",
+      "Desk.contacts.READ",
+      "Desk.search.READ",
+      "Desk.settings.READ"
+    ]
+  },
+
+  "connectors": [],
+
+  "config": [
+    {
+      "displayName": "Kazoo API Base (host only, no scheme)",
+      "description": "Example: portal.theteklink.com or portal.theteklink.com:8443 (lowercase)",
+      "secure": false,
+      "type": "text",
+      "mandatory": true,
+      "userdefined": true,
+      "authType": "org",
+      "name": "kazooapibase"
+    },
+    {
+      "displayName": "Kazoo WebSocket Base (host:port, no scheme)",
+      "description": "Example: portal.theteklink.com:5443 (lowercase)",
+      "secure": false,
+      "type": "text",
+      "mandatory": false,
+      "userdefined": true,
+      "authType": "org",
+      "name": "kazoowsbase"
+    },
+    {
+      "displayName": "Kazoo API Key",
+      "secure": true,
+      "type": "text",
+      "mandatory": true,
+      "userdefined": true,
+      "authType": "org",
+      "name": "kazooApiKey"
+    },
+    {
+      "displayName": "Kazoo Account ID",
+      "secure": false,
+      "type": "text",
+      "mandatory": true,
+      "userdefined": true,
+      "authType": "org",
+      "name": "kazooLoginAccountId"
+    },
+    {
+      "displayName": "Default Auto-Answer",
+      "description": "true or false; can be overridden per browser in localStorage",
+      "secure": false,
+      "type": "text",
+      "mandatory": false,
+      "userdefined": true,
+      "authType": "org",
+      "name": "pbxDefaultAutoAnswer"
+    },
+    {
+      "displayName": "Agent CF: Kazoo User ID",
+      "description": "Desk Agent custom field API name that stores Kazoo User ID (used across org)",
+      "secure": false,
+      "type": "text",
+      "mandatory": true,
+      "userdefined": true,
+      "authType": "org",
+      "name": "agentKazooUserIdCf"
+    }
+  ],
+
+  "whiteListedDomains": [
+    "https://{{kazooapibase}}",
+    "https://desk.zoho.com",
+    "https://js.zohostatic.com",
+    "https://webhook.na.myreports.cloud"
+  ],
+
+  "cspDomains": {
+    "connect-src": [
+      "wss://portal.theteklink.com:5443",
+      "https://desk.zoho.com",
+      "https://js.zohostatic.com"
+    ]
+  },
+
+  "moduleSupport": true
+}

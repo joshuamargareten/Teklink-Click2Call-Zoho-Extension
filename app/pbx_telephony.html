@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8" />
+  <title>Kazoo – Quick Call & Today’s Calls</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    :root {
+      --brand: #1b1464;
+    }
+
+    html,
+    body {
+      height: 100%;
+    }
+
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      margin: 0;
+      padding: 0 14px 0 14px;
+      color: #222;
+      background: #fff;
+    }
+
+    h2 {
+      margin: .2rem 0 .6rem;
+      font-size: 1.05rem;
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    select,
+    input[type="text"] {
+      padding: 8px;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      min-width: 220px;
+    }
+
+    button {
+      padding: 8px 12px;
+      border: 0;
+      border-radius: 6px;
+      background: var(--brand);
+      color: #fff;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: .6;
+      cursor: not-allowed;
+    }
+
+    .muted {
+      color: #666;
+      font-size: .9rem;
+    }
+
+    .pill {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #eef;
+      font-size: .75rem;
+    }
+
+    .incoming {
+      background: #e6f7ec;
+    }
+
+    .outgoing {
+      background: #eef5ff;
+    }
+
+    .unknown {
+      background: #f7f7f7;
+    }
+
+    .ok {
+      color: #10b981
+    }
+
+    .err {
+      color: #ef4444
+    }
+
+    iframe {
+      width: 352px;
+      height: 334px;
+      border: 0
+    }
+
+    small code {
+      background: #f6f8fa;
+      padding: 2px 6px;
+      border-radius: 4px
+    }
+
+    .card {
+      border: 1px solid #e6e6e6;
+      border-radius: 8px;
+      padding: 10px;
+      margin: 10px 0;
+      background: #fff;
+    }
+
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 48vh;
+      overflow: auto
+    }
+
+    .time {
+      font-variant-numeric: tabular-nums
+    }
+
+    .right {
+      margin-left: auto
+    }
+
+    .danger {
+      background: #d33
+    }
+
+    .wsdot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-right: 6px;
+      vertical-align: middle;
+      background: #aaa
+    }
+
+    .wsok {
+      background: #10b981
+    }
+
+    .wserr {
+      background: #ef4444
+    }
+
+    .sep {
+      height: 1px;
+      background: #eee;
+      margin: 8px 0
+    }
+
+    label {
+      display: flex;
+      align-items: center;
+      gap: 6px
+    }
+
+    .hangup-cause {
+      text-transform:capitalize;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="row">
+    <span id="wsState" class="muted"><span class="wsdot" id="wsDot"></span><span id="wsTxt">WS: idle</span></span>
+    <span class="right muted" id="status">Loading…</span>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <div class="col" style="min-width:260px;flex:1 0 260px">
+        <label>Device
+          <select id="deviceSel"></select>
+        </label>
+        <label><input type="checkbox" id="autoAnswer" /> Auto-answer</label>
+        <small class="muted">Your choice is saved to this browser only.</small>
+      </div>
+
+      <div class="col" style="min-width:260px;flex:2 0 320px">
+        <label>Number to dial
+          <input type="text" id="dialNumber" />
+        </label>
+      </div>
+
+      <div class="col" style="min-width:120px;flex:0 0 120px">
+        <button id="btnDial">Call</button>
+      </div>
+    </div>
+  </div>
+
+  <h2>Today's Calls</h2>
+  <div id="hint" class="muted" style="margin-bottom:6px;">Fetching…</div>
+  <div class="list" id="logList"></div>
+
+  <script src="https://js.zohostatic.com/support/developer_sdk/v1/js/ZohoDeskClientSDK.min.js"></script>
+  <script>
+    (function () {
+      // -------------------------------
+      // This file is now Desk-extension–safe:
+      // • All HTTP URLs for ZOHODESK.request are literal with {{…}} placeholders.
+      // • We read secure/config values (API key, CF names, WS base) from extension.config.
+      // • Click-to-call uses DEVICE QUICKCALL (not click2call endpoint).
+      // • Notifications via ZOHODESK.notify on success/failure.
+      // • If no default device is chosen on click-to-call, we SHOW the widget and prompt.
+      // • Widget is RESIZEd for telephony location.
+      // -------------------------------
+
+      // ---- Kazoo interaction timestamp helpers ----
+      const KZ_TS_OFFSET = 62167219200;
+      // unix -> kazoo interaction seconds
+      const toKzTs = (d) => String(Math.floor(d.getTime() / 1000) + KZ_TS_OFFSET);
+      const fromKzTs = (s) => new Date((Number(s) - KZ_TS_OFFSET) * 1000);
+
+      // Formatters
+      const fmtTime = (d) => d.toLocaleString(undefined, { month: "short", day: "2-digit", hour: "numeric", minute: "2-digit" });
+      const fmtDur = (sec) => {
+        const s = Math.max(0, parseInt(sec || 0, 10));
+        const m = Math.floor(s / 60), r = s % 60;
+        return m ? `${m}m ${r}s` : `${r}s`;
+      };
+
+      // Helpers
+      const $ = (id) => document.getElementById(id);
+      const setStatus = (t) => {
+        $("status").textContent = t;
+      };
+      const setHint = (t) => {
+        $("hint").textContent = t;
+      };
+      const gp = (obj, ...path) => path.reduce((acc, key) => (acc && acc[key] != null) ? acc[key] : null, obj);
+
+      const DEV_KEY = "kazoo.selected.device";
+      const saveDevice = (id) => localStorage.setItem(DEV_KEY, id || "");
+      const loadDevice = () => localStorage.getItem(DEV_KEY) || "";
+
+      const notify = (content, ok = true) => {
+        ZOHODESK.notify({ content: String(content || ""), icon: ok ? "success" : "failure" });
+      };
+
+      // Identity / config
+      let cfgArr = [];
+      let cfgMap = new Map();
+      let agent = null;
+      let presenceId = null;
+      // Agent extn for webhook
+      let userId = null;
+      // Kazoo user id (from agent CF)
+      let accountId = null;
+      // Resolved PBX account id (from agent CF or config literal)
+
+      // Auth
+      let authToken = null;
+      // /v2/api_auth token
+      let authExp = 0;
+      // naive TTL (ms)
+
+      // WS
+      let wsUrl = null;
+      // built from config (wss://<host>/)
+      let sock = null;
+      let wsOk = false;
+      const setWsUI = (ok, txt) => {
+        const dot = $("wsDot"), t = $("wsTxt");
+        if (ok === true) {
+          dot.classList.add("wsok");
+          dot.classList.remove("wserr");
+          t.textContent = txt || "WS: connected";
+          wsOk = true;
+          notify(txt || "WS: connected")
+        }
+        else if (ok === false) {
+          dot.classList.add("wserr");
+          dot.classList.remove("wsok");
+          t.textContent = txt || "WS: error";
+          wsOk = false;
+          notify(txt || "WS: error", false)
+        }
+        else {
+          dot.classList.remove("wsok", "wserr");
+          t.textContent = txt || "WS: idle";
+          wsOk = false;
+        }
+      };
+
+      // High-watermark for incremental refreshing (in-memory)
+      let lastKzTs = null;
+
+      // ------------------ Boot ------------------
+      ZOHODESK.extension.onload().then(async (App) => {
+        try {
+          // Make the telephony widget larger
+          try {
+            ZOHODESK.invoke("RESIZE", { width: "560px", height: "800px" });
+          } catch (_) { }
+
+          setStatus("Loading config…");
+          const rawCfg = await ZOHODESK.get("extension.config");
+          cfgArr = (rawCfg && rawCfg["extension.config"]) ? rawCfg["extension.config"] : [];
+          cfgMap = new Map(cfgArr.map(c => [c.name, c.value]));
+
+          // Secure values
+          const kLoginVal = String(cfgMap.get("kazooLoginAccountId") || "").trim();
+          const agentKzCfKey = String(cfgMap.get("agentKazooUserIdCf") || "cf_kazoo_user_id").trim();
+          const defaultAA = String(cfgMap.get("pbxDefaultAutoAnswer") || "").toLowerCase() === "true";
+
+          // WS host (from config); build a literal wss:// URL for WebSocket()
+          const wsHost = String(cfgMap.get("kazoowsbase") || "").trim();
+          wsUrl = wsHost ? `wss://${wsHost}/` : null;
+
+          setStatus("Loading agent…");
+          const orgIdReq = await ZOHODESK.get("portal.id");
+          const orgId = orgIdReq["portal.id"];
+          agent = await ZOHODESK.get("user");
+          agent = await ZOHODESK.request({
+            url: `https://desk.zoho.com/api/v1/agents/${agent.user.id}`,
+            headers: { 'Content-Type': 'application/json' },
+            type: 'GET',
+            data: { orgId },
+            connectionLinkName: "zohodesk2",
+            postBody: {}
+          })
+          agent = JSON.parse(JSON.parse(agent).response).statusMessage;
+          presenceId = gp(agent, "extn") || gp(agent, "user", "extn", "extn") || null;
+          userId = gp(agent, "cf", agentKzCfKey);
+          if (!userId) {
+            setStatus("Missing Kazoo user id on agent (CF).");
+            setHint("Ask admin to populate your Kazoo user id on your agent.");
+            return;
+          }
+
+          // Resolve account id: CF lookup first, else treat config literal as the id
+          accountId = kLoginVal;
+          if (!accountId) {
+            setStatus("Missing Kazoo Account ID.");
+            setHint("Set 'kazooLoginAccountId' to an ID");
+            return;
+          }
+
+          // Default AA UI
+          if (defaultAA) {
+            const aa = $("autoAnswer");
+            if (aa) aa.checked = true;
+          }
+
+          // Auth
+          await ensureAuth(true);
+
+          // Load devices and UI
+          await loadDevices();
+          initDialUI();
+
+          // Fetch logs
+          await fullRefreshToday();
+
+          // WS (if configured)
+          if (wsUrl) startWebSocket();
+
+          // Polling fallback
+          setInterval(() => {
+            if (!wsOk) incrementalRefresh();
+          }, 60000);
+
+          // Bind Desk click-to-call
+          initDeskClickToCall();
+
+          setStatus("Ready");
+        } catch (e) {
+          console.error(e);
+          setStatus("Init failed");
+          setHint("Failed to initialize (see console).");
+        }
+
+        // ------------------ Desk Click-to-Call handler (DEVICE QUICKCALL) ------------------
+        function initDeskClickToCall() {
+          const delay = (ms) => new Promise(r => setTimeout(r, ms));
+
+          App.instance.on('click2Call', async (data) => {
+            const number = (data && data.phoneNumber || '').trim();
+            if (!number) return;
+
+            // Require a default device selection
+            const dev = loadDevice();
+            if (!dev) {
+              notify('Select a default device in the PBX widget first.', false);
+              try {
+                ZOHODESK.invoke('SHOW');
+                ZOHODESK.invoke('RESIZE', { width: '560px', height: '640px' });
+              } catch (_) { }
+              const sel = $("deviceSel");
+              if (sel) sel.focus();
+              return;
+            }
+
+            setStatus('Dialing…');
+            const aa = $("autoAnswer");
+            const ok = await deviceQuickCall(dev, number, aa && aa.checked);
+
+            // Optional: post webhook tag & ticket comment, same as your flow
+            let ticketId = null;
+            try {
+              const t = await ZOHODESK.get('ticket.id');
+              ticketId = t && t['ticket.id'];
+            } catch (_) { }
+            await delay(1000);
+            if (ticketId && presenceId) {
+              await ZOHODESK.request({
+                url: `https://webhook.na.myreports.cloud/tags/c207110b-38cc-440e-87e4-5380fe091bff?value=${encodeURIComponent(ticketId)}&presenceId=${encodeURIComponent(presenceId)}`,
+                headers: { 'Content-Type': 'application/json' }, postBody: {}, type: 'GET'
+              }).catch(e => console.error('webhook tag failed', e));
+            }
+            if (ticketId) {
+              await ZOHODESK.set('ticket.comment', { comment: `Outgoing Call to Number: ${number}` }).catch(e => console.error('ticket.comment failed', e));
+            }
+
+            setStatus(ok ? 'Call placed via Quick Call' : 'Call failed');
+            setTimeout(() => setStatus('Ready'), 1400);
+          });
+        }
+      });
+
+      // ------------------ Auth helpers ------------------
+      async function ensureAuth(force) {
+        const now = Date.now();
+        if (!force && authToken && now < authExp) return;
+        try {
+          const res = await ZOHODESK.request({
+            url: `https://{{kazooapibase}}/v2/api_auth`, // literal host placeholder per Desk requirement
+            type: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            postBody: { data: { api_key: "{{kazooApiKey}}" } } // apiKey from extension.config (secure)
+          });
+          const inner = JSON.parse(JSON.parse(res).response);
+          authToken = inner?.auth_token || inner?.data?.auth_token || null;
+          authExp = Date.now() + (10 * 60 * 1000);
+          // 10 min soft TTL
+          if (!authToken) throw new Error('No auth_token in response');
+        } catch (e) {
+          console.error('api_auth failed', e);
+          setStatus('Auth failed');
+          notify('Authentication failed. Check API key / host.', false);
+          throw e;
+        }
+      }
+
+      // ------------------ Devices + Quick Call ------------------
+      async function loadDevices() {
+        setStatus('Loading devices…');
+        try {
+          const res = await ZOHODESK.request({
+            url: `https://{{kazooapibase}}/v2/accounts/{{kazooLoginAccountId}}/users/${encodeURIComponent(userId)}/devices?paginate=false`,
+            type: 'GET',
+            headers: { 'Content-Type': 'application/json', 'X-Auth-Token': authToken },
+            postBody: {}
+          });
+          const inner = JSON.parse(JSON.parse(res).response);
+          const devices = Array.isArray(inner?.data) ? inner.data : [];
+
+          const sel = $("deviceSel");
+          sel.innerHTML = '';
+          for (const d of devices) {
+            const id = d?.id || d?._id || d?.device_id;
+            const lab = d?.name || d?.device_name || id;
+            if (!id) continue;
+            const opt = document.createElement('option');
+            opt.value = id;
+            opt.textContent = lab;
+            sel.appendChild(opt);
+          }
+          const saved = loadDevice();
+          if (saved) sel.value = saved;
+          sel.addEventListener('change', () => saveDevice(sel.value));
+          setStatus('Ready');
+        } catch (e) {
+          console.error('loadDevices failed', e);
+          setStatus('Devices failed');
+          notify('Failed to load devices. See console.', false);
+        }
+      }
+
+      async function deviceQuickCall(deviceId, number, autoAnswer) {
+        await ensureAuth(false);
+        const q = autoAnswer ? '?auto_answer=true' : '?auto_answer=false';
+        try {
+          await ZOHODESK.request({
+            url: `https://{{kazooapibase}}/v2/accounts/{{kazooLoginAccountId}}/devices/${encodeURIComponent(deviceId)}/quickcall/${encodeURIComponent(number)}${q}`,
+            type: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Auth-Token': authToken },
+            postBody: {}
+          });
+          notify(`Calling ${number}…`, true);
+          return true;
+        } catch (e) {
+          console.error('quickcall failed', e);
+          notify('Call failed. See console for details.', false);
+          return false;
+        }
+      }
+
+      function initDialUI() {
+        const btn = $("btnDial");
+        const number = $("dialNumber");
+        const aa = $("autoAnswer");
+        btn.addEventListener('click', async () => {
+          const dev = $("deviceSel").value;
+          if (!dev) {
+            notify('Pick a device first.', false);
+            $("deviceSel").focus();
+            return;
+          }
+          const num = (number.value || '').trim();
+          if (!num) {
+            notify('Enter a number to dial.', false);
+            number.focus();
+            return;
+          }
+          btn.disabled = true;
+          setStatus('Dialing…');
+          const ok = await deviceQuickCall(dev, num, aa.checked);
+          setStatus(ok ? 'Call placed' : 'Call failed');
+          setTimeout(() => setStatus('Ready'), 1400);
+          btn.disabled = false;
+        });
+      }
+
+      // ------------------ Logs (interaction) ------------------
+      function startOfToday() {
+        const d = new Date();
+        d.setHours(0, 0, 0, 0);
+        return d;
+      }
+
+      function accountIndexByCallId(rows) {
+        const m = new Map();
+        for (const r of rows || []) {
+          const id = String((r && (r.call_id || r.id || r._id || r.uuid)) || '');
+          if (id) m.set(id, r);
+        }
+        return m;
+      }
+
+      function inferDirectionFromOtherLeg(userRow, acctById) {
+        const other = String((userRow && (userRow.other_leg_call_id || userRow.other_leg || userRow.b_leg_id)) || '');
+        if (!other) return 'outgoing';
+        const paired = acctById.get(other);
+        if (!paired) return 'outgoing';
+        const authId = (paired && (paired.authorizing_id || paired.authorization_id || paired.authorizing));
+        return (authId == null || String(authId) === '') ? 'incoming' : 'outgoing';
+      }
+
+      function normalizeInteractionRow(row, direction) {
+        let when;
+        if (row.unix_timestamp) when = new Date(Number(row.unix_timestamp) * 1000);
+        else if (row.timestamp) when = fromKzTs(String(row.timestamp));
+        else if (row.datetime) when = new Date(row.datetime.replace(' ', 'T') + 'Z');
+        else when = new Date();
+        let from = row.caller_id_name ? `(${row.caller_id_name}) ` : '';
+        from += row.caller_id_number || row.calling_from || row.from || '';
+        const to = row.callee_id_number || row.dialed_number || row.to || '';
+        const duration = Number(row.duration_seconds || row.billing_seconds || row.call_duration || row.billsec || 0);
+        const hangupCause = row.hangup_cause
+        const id = String(row.call_id || row.id || row._id || row.uuid || `${from}->${to}-${when.getTime()}`);
+        return { id, when, from, to, duration, direction, hangupCause };
+      }
+
+      function renderLogs(items) {
+        const host = $("logList");
+        host.innerHTML = '';
+        for (const it of items) {
+          const row = document.createElement('div');
+          row.className = 'card';
+          row.innerHTML = `<div class="row" style="align-items:center">
+            <span class="pill ${it.direction}">${it.direction}</span>
+            <span class="right time">${fmtTime(it.when)}</span>
+            </div>
+            <div class="sep"></div>
+            <div class="row" style="gap:16px">
+              <div><strong>From:</strong> ${it.from || '-'}</div>
+              <div class="right"><strong>Duration:</strong> ${fmtDur(it.duration)}</div>
+            </div>
+            <div class="row" style="gap:16px">
+              <div><strong>To:</strong> ${it.to || '-'}</div>
+            </div>
+            <div class="row" style="gap:16px">
+              <div><strong>Hangup Cuase:</strong> <span class="hangup-cause">${it.hangupCause ? it.hangupCause.replaceAll('_',' ').toLowerCase() : '-'}</span></div>
+            </div>`;
+          host.appendChild(row);
+        }
+      }
+
+      async function fetchAccountCdrs(fromKz, toKz) {
+        const res = await ZOHODESK.request({
+          url: `https://{{kazooapibase}}/v2/accounts/{{kazooLoginAccountId}}/cdrs/interaction?created_from=${encodeURIComponent(fromKz)}&created_to=${encodeURIComponent(toKz)}&page_size=200&paginate=false`,
+          type: 'GET',
+          headers: { 'Content-Type': 'application/json', 'X-Auth-Token': authToken },
+          postBody: {}
+        });
+        const inner = JSON.parse(JSON.parse(res).response);
+        return Array.isArray(inner?.data) ? inner.data : [];
+      }
+
+      async function fetchUserCdrs(fromKz, toKz) {
+        const res = await ZOHODESK.request({
+          url: `https://{{kazooapibase}}/v2/accounts/{{kazooLoginAccountId}}/users/${encodeURIComponent(userId)}/cdrs/interaction?created_from=${encodeURIComponent(fromKz)}&created_to=${encodeURIComponent(toKz)}&page_size=200&paginate=false`,
+          type: 'GET',
+          headers: { 'Content-Type': 'application/json', 'X-Auth-Token': authToken },
+          postBody: {}
+        });
+        const inner = JSON.parse(JSON.parse(res).response);
+        return Array.isArray(inner?.data) ? inner.data : [];
+      }
+
+      async function fullRefreshToday() {
+        setHint("Fetching today's calls…");
+        const from = startOfToday();
+        const to = new Date();
+        const fromKz = toKzTs(from);
+        const toKz = toKzTs(to);
+        lastKzTs = toKz;
+        try {
+          const [acct, user] = await Promise.all([fetchAccountCdrs(fromKz, toKz), fetchUserCdrs(fromKz, toKz)]);
+          const acctById = accountIndexByCallId(acct);
+          const items = user.map(u => normalizeInteractionRow(u, inferDirectionFromOtherLeg(u, acctById))).sort((a, b) => b.when - a.when);
+          renderLogs(items);
+          setHint(items.length ? `Showing ${items.length} calls` : 'No calls yet today.');
+        } catch (e) {
+          console.warn('fullRefreshToday failed', e);
+          setHint('Failed to fetch calls.');
+        }
+      }
+
+      async function incrementalRefresh() {
+        try {
+          if (!lastKzTs) return fullRefreshToday();
+          const fromKz = lastKzTs;
+          const toKz = toKzTs(new Date());
+          const [acct, user] = await Promise.all([fetchAccountCdrs(fromKz, toKz), fetchUserCdrs(fromKz, toKz)]);
+          lastKzTs = toKz;
+          if (!user.length) return;
+          await fullRefreshToday();
+        } catch (e) {
+          console.warn('incrementalRefresh failed', e);
+        }
+      }
+
+      // ------------------ WebSocket ------------------
+      function startWebSocket(accountId) {
+        try {
+          const s = new WebSocket(wsUrl);
+          sock = s;
+
+          // --- heartbeat state ---
+          let hbTimer = null;
+          let pongTimer = null;
+          const HEARTBEAT_MS = 30000;
+          // send ping every 30s
+          const PONG_WAIT_MS = 8000;
+          // expect pong within 8s
+          const listeners = Object.create(null);
+          const rid = () => (Date.now().toString(36) + Math.random().toString(36).slice(2));
+          const sendJson = (o) => {
+            try {
+              s.send(JSON.stringify(o));
+            } catch (_) { }
+          };
+
+
+          function startHeartbeat() {
+            stopHeartbeat();
+            hbTimer = setInterval(() => {
+              const id = rid();
+              listeners[id] = (resp) => {
+                // got pong
+                if (pongTimer) {
+                  clearTimeout(pongTimer);
+                  pongTimer = null;
+                }
+              };
+              // arm pong wait
+              if (pongTimer) clearTimeout(pongTimer);
+              pongTimer = setTimeout(() => {
+                console.warn('WS pong timeout; closing to force reconnect');
+                try {
+                  s.close();
+                } catch (_) { }
+              }, PONG_WAIT_MS);
+
+
+              sendJson({ action: 'ping', request_id: id });
+              // Blackhole ping
+            }, HEARTBEAT_MS);
+          }
+          function stopHeartbeat() {
+            if (hbTimer) {
+              clearInterval(hbTimer);
+              hbTimer = null;
+            } if (pongTimer) {
+              clearTimeout(pongTimer);
+              pongTimer = null;
+            }
+          }
+
+
+          s.onopen = async () => {
+            setWsUI(true, 'WS: connected');
+            await ensureAuth(false);
+            // Correct subscription payload per 2600Hz Blackhole docs: wrap fields under data{}
+            const sub = {
+              action: 'subscribe',
+              auth_token: authToken,
+              request_id: rid(),
+              data: {
+                account_id: accountId,
+                binding: 'call.CHANNEL_DESTROY.*'
+              }
+            };
+            sendJson(sub);
+            startHeartbeat();
+          };
+
+
+          s.onmessage = async (evt) => {
+            try {
+              const msg = JSON.parse(evt.data);
+              // Replies
+              if (msg && msg.action === 'reply') {
+                // ping replies
+                if (listeners[msg.request_id]) {
+                  listeners[msg.request_id](msg);
+                  delete listeners[msg.request_id];
+                }
+                if (msg.status === 'error') {
+                  const errTxt = Array.isArray(msg?.data?.errors) ? msg.data.errors.join(', ') : (msg?.data?.error || 'unknown error');
+                  console.warn('WS reply error:', errTxt, msg);
+                  notify(`WS error: ${errTxt}`, false);
+                  if ((errTxt || '').toLowerCase().includes('empty subscription')) {
+                    // retry using `bindings` form
+                    sendJson({
+                      action: 'subscribe', auth_token: authToken, request_id: rid(),
+                      data: { account_id: accountId, bindings: ['call.CHANNEL_HANGUP.*'] }
+                    });
+                  }
+                }
+              }
+              // Event messages
+              if (msg && msg.action === 'event' && msg.name) {
+                if (msg.name === 'CHANNEL_DESTROY') await incrementalRefresh();
+              }
+            } catch (_) { }
+          };
+          s.onerror = () => setWsUI(false, 'WS: error');
+          s.onclose = () => {
+            setWsUI(false, 'WS: closed');
+            stopHeartbeat();
+            // simple reconnect with jitter
+            const delay = 2000 + Math.floor(Math.random() * 1500);
+            setTimeout(() => startWebSocket(accountId), delay);
+          }
+        } catch (e) {
+          console.warn('WebSocket unavailable', e);
+          setWsUI(false, 'WS: not available');
+        }
+      }
+
+    })();
+  </script>
+</body>
+
+</html>
